@@ -1,0 +1,89 @@
+name: Release Chrome extension
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build and publish
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+concurrency:
+  group: release-chrome-${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate version tag
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Build and package Chrome extension
+        working-directory: extension
+        run: |
+          npm ci
+          npm test
+          npm run build
+          cd dist
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const manifest = require('./manifest.json');
+          const scripts = [
+            manifest.background.service_worker,
+            ...manifest.content_scripts.flatMap(entry => entry.js),
+          ];
+          for (const file of scripts) {
+            if (!file.endsWith('.js') || !fs.existsSync(file)) {
+              throw new Error(`Invalid Chrome script: ${file}`);
+            }
+          }
+          NODE
+          zip -qr "$GITHUB_WORKSPACE/convograph-$TAG-chrome.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrome
+          path: convograph-${{ env.TAG }}-chrome.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: chrome
+      - name: Attach ZIP to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          asset="convograph-$TAG-chrome.zip"
+          if gh release view "$TAG" >/dev/null; then
+            gh release upload "$TAG" "$asset"
+          else
+            options=()
+            if [[ "$TAG" == *-* ]]; then
+              options+=(--prerelease)
+            fi
+            gh release create "$TAG" "$asset" --verify-tag "${options[@]}" \
+              --title "Convograph $TAG" --generate-notes \
+              --notes "Download **$asset** from **Assets** and extract it. Enable **Developer mode** at \`chrome://extensions\`, click **Load unpacked**, and select the folder containing \`manifest.json\`. Refresh your ChatGPT or Claude tab. The **Source code** archives require a separate build."
+          fi
