@@ -37,4 +37,11 @@ export const claudeDom: PlatformDom = {
     );
   },
   scrollTopMargin: 56,
+  // The streaming answer carries `data-is-streaming="true"`, and the composer's
+  // send button becomes `chat-input-stop` while generating.
+  isGenerating() {
+    return !!document.querySelector(
+      '[data-autoscroll-container] [data-is-streaming="true"], [data-cds="ChatComposer"] [data-testid="chat-input-stop"]',
+    );
+  },
 };

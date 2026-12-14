@@ -5,7 +5,7 @@ import { searchNodes } from '../tree/search';
 import { GraphCanvas } from './GraphCanvas';
 import { SearchBox } from './SearchBox';
 import { PreviewLayer, DEFAULT_FS, type OpenPreview, type PreviewContent, type Geometry } from './PreviewLayer';
-import { watchConversation, watchUrl } from '../content/observers';
+import { watchConversation, watchGenerationEnd, watchUrl } from '../content/observers';
 import { trackComposerAnchor, type AnchorPosition } from '../content/anchorComposer';
 import { jumpToNode, requestRefresh, scrollChatToNode } from '../navigation/jumpToNode';
 import type { Platform } from '../platforms/types';
@@ -138,7 +138,9 @@ export function App({ platform }: { platform: Platform }) {
   // selection server-side (ChatGPT), this overrides the re-fetched active path so
   // the highlight follows the jump. Null = use the server's leaf (the default).
   const selectedLeafRef = useRef<string | null>(null);
-  const pendingLoadRef = useRef<{ convId: string } | null>(null);
+  const pendingLoadRef = useRef<{ convId: string; background: boolean } | null>(null);
+  // Mirror of the pill's branch status, read by the generation-end re-check.
+  const hasBranchesRef = useRef(false);
   const cascadeRef = useRef(0);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   // Read full-screen synchronously inside callbacks without re-creating them.
@@ -331,14 +333,17 @@ export function App({ platform }: { platform: Platform }) {
     return trackComposerAnchor(platform, toggleRef.current, setAnchor);
   }, [open, panelW, platform]);
 
-  const load = useCallback(async () => {
+  // `background` = a load for the pill's branch status only (panel closed): skips
+  // the media work only the open graph needs. `fresh` bypasses the platform's
+  // client cache, to see a change just made in the native chat.
+  const load = useCallback(async ({ background = false, fresh = false } = {}) => {
     const convId = platform.parseConversationId();
     if (!convId) {
       pendingLoadRef.current = null;
       setStatus({ kind: 'no-conversation' });
       return;
     }
-    const request = { convId };
+    const request = { convId, background };
     pendingLoadRef.current = request;
     const isCurrent = () => pendingLoadRef.current === request && platform.parseConversationId() === convId;
     // Keep the cached tree on screen during a same-chat refresh (avoids
@@ -347,7 +352,7 @@ export function App({ platform }: { platform: Platform }) {
     // chat's nodes while the new one fetches.
     setStatus((s) => (s.kind === 'ready' && s.convId === convId ? s : { kind: 'loading' }));
     try {
-      const conv = await platform.fetchConversation(convId);
+      const conv = await platform.fetchConversation(convId, { media: !background, fresh });
       if (!isCurrent()) return;
       // On platforms that don't persist branch selection server-side (ChatGPT),
       // the branch shown in the chat is the truth — read the active leaf from the
@@ -396,21 +401,36 @@ export function App({ platform }: { platform: Platform }) {
   // the panel opens. Ignore URL changes within the same conversation.
   useEffect(() => {
     let convId = platform.parseConversationId();
-    if (pendingLoadRef.current?.convId !== convId) void load();
+    if (pendingLoadRef.current?.convId !== convId) void load({ background: true });
     return watchUrl(() => {
       const nextConvId = platform.parseConversationId();
       if (nextConvId === convId) return;
       convId = nextConvId;
       setOpen(false);
       selectedLeafRef.current = null;
-      void load();
+      void load({ background: true });
     });
   }, [load, platform]);
 
+  // With the panel closed nothing refreshes the pill, so a branch made in the
+  // native chat (edit / regenerate) would leave the dot gray. Re-check once each
+  // time a response finishes — not per streaming mutation — and only until a
+  // branch is found (branches never go away). `fresh` because a platform cache
+  // may still hold the pre-edit copy.
+  useEffect(() => {
+    const isGenerating = platform.dom.isGenerating;
+    if (open || !isGenerating) return;
+    return watchGenerationEnd(isGenerating, () => {
+      if (!hasBranchesRef.current) void load({ background: true, fresh: true });
+    });
+  }, [open, load, platform]);
+
   useEffect(() => {
     if (!open) return;
-    // Reuse a pending route load when the panel opens before it finishes.
-    if (pendingLoadRef.current?.convId !== platform.parseConversationId()) void load();
+    // Reuse a pending load when the panel opens before it finishes — unless it
+    // is a background one, which skipped the media the graph needs.
+    const pending = pendingLoadRef.current;
+    if (!pending || pending.background || pending.convId !== platform.parseConversationId()) void load();
     // Same-chat updates (new message, edit) still refresh the graph — cheap and
     // keeps the tree in sync while you're working in one conversation. But PAUSE
     // while a draft is open: a completion lands the new message in the native chat
@@ -869,6 +889,7 @@ export function App({ platform }: { platform: Platform }) {
     : { ['--cg-toggle-vis' as never]: 'hidden' };
   const hasBranches = status.kind === 'ready' && status.hasBranches
     && status.convId === platform.parseConversationId();
+  hasBranchesRef.current = hasBranches;
 
   return (
     <PlatformUIProvider value={platformUI}>

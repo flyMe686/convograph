@@ -74,6 +74,20 @@ export type PlatformDom = {
    *  pill hides so the overlay reads unobstructed. Optional: platforms whose
    *  overlays all portal to body (Claude) omit it — hostZIndex covers them. */
   isObscuredByOverlay?(): boolean;
+  /** Whether the site is generating a response right now. Lets the app re-check
+   *  the pill's branch status once a native edit / regenerate settles. Optional:
+   *  without it the status only refreshes on a conversation change or panel open. */
+  isGenerating?(): boolean;
+};
+
+/** Options for `Platform.fetchConversation`. */
+export type FetchOptions = {
+  /** False skips work only the open graph needs (ChatGPT's per-image URL
+   *  requests) — for the pill's background branch check. Default true. */
+  media?: boolean;
+  /** Bypass any client-side cache, for a fetch that must see a change the user
+   *  just made in the native chat. */
+  fresh?: boolean;
 };
 
 export interface Platform {
@@ -105,7 +119,7 @@ export interface Platform {
    *  is found. */
   isSupportedSurface?(href: string): boolean;
   /** Fetch + normalize the conversation (each provider does its own auth). */
-  fetchConversation(convId: string): Promise<NormalizedConversation>;
+  fetchConversation(convId: string, opts?: FetchOptions): Promise<NormalizedConversation>;
   /** Read the active branch's leaf from the page DOM, for platforms whose server
    *  does NOT persist branch selection (ChatGPT — the branch shown in the chat is
    *  the truth). Returns the leaf node id, or null when it can't be determined

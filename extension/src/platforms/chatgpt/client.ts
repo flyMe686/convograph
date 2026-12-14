@@ -1,4 +1,5 @@
 import type { NormalizedConversation, NormalizedFile } from '../model';
+import type { FetchOptions } from '../types';
 import { PlatformApiError } from '../errors';
 import { adaptChatGptConversation } from './adapter';
 import type { ChatGptConversation } from './types';
@@ -290,14 +291,20 @@ async function getRawConversation(convId: string): Promise<ChatGptConversation> 
 // without an extra round-trip (App.load() populates it via getConversation).
 let cache: { id: string; normalized: NormalizedConversation } | null = null;
 
-export async function getConversation(convId: string): Promise<NormalizedConversation> {
+export async function getConversation(
+  convId: string,
+  opts: FetchOptions = {},
+): Promise<NormalizedConversation> {
+  if (opts.fresh) invalidateConversation(convId);
   const raw = await getRawConversation(convId);
   const normalized = adaptChatGptConversation(raw, convId);
   // Fill what's cached now (no network) and return immediately, so the graph never
   // waits on — or fails because of — image requests; resolve the rest gently.
   const pending = applyCachedUrls(normalized);
   cache = { id: convId, normalized };
-  resolveInBackground(convId, pending);
+  // The pill's background branch check passes `media: false`: it needs only the
+  // tree shape, so don't spend a download request per image on a mere chat visit.
+  if (opts.media !== false) resolveInBackground(convId, pending);
   return normalized;
 }
 

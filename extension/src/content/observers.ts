@@ -53,3 +53,26 @@ export function watchConversation(onChange: Listener, debounceMs = 600): () => v
     if (timer != null) clearTimeout(timer);
   };
 }
+
+/**
+ * Calls `onEnd` each time the site finishes generating a response. A DOM
+ * mutation while `isGenerating()` is true arms a light poll that fires once it
+ * turns false — so a long stream costs one callback, not one per mutation.
+ */
+export function watchGenerationEnd(isGenerating: () => boolean, onEnd: Listener): () => void {
+  let pollId: number | null = null;
+  const mo = new MutationObserver(() => {
+    if (pollId != null || !isGenerating()) return;
+    pollId = window.setInterval(() => {
+      if (isGenerating()) return;
+      clearInterval(pollId!);
+      pollId = null;
+      onEnd();
+    }, 500);
+  });
+  mo.observe(document.body, { childList: true, subtree: true });
+  return () => {
+    mo.disconnect();
+    if (pollId != null) clearInterval(pollId);
+  };
+}

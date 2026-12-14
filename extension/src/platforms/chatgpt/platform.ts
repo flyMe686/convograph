@@ -90,7 +90,7 @@ export const ChatGptPlatform: Platform = {
   parseConversationId: (href) => parseConversationIdFromUrl(href),
 
   isSupportedSurface,
-  fetchConversation: (convId) => getConversation(convId),
+  fetchConversation: (convId, opts) => getConversation(convId, opts),
   // The branch shown in the chat is the truth for what's active — read it from the
   // DOM rather than trusting the fetched leaf (see activeLeaf.ts).
   detectActiveLeaf: (conv) => detectActiveLeafFromDom(conv),

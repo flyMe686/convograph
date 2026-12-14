@@ -48,6 +48,13 @@ export const chatgptDom: PlatformDom = {
       el.checkVisibility(),
     );
   },
+  // The composer's send button becomes a stop button while a response streams.
+  // Rendered match only — hidden leftover chat frames keep their own composers.
+  isGenerating() {
+    return Array.from(
+      document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop" i]'),
+    ).some((el) => el.checkVisibility());
+  },
   // ChatGPT lazy-loads history (only the few most recent turns are in the DOM),
   // so don't scroll-search — an unrendered message is reached through
   // platform.revealNode (reveal.ts) instead.
